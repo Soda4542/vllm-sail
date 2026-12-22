@@ -10,9 +10,7 @@ import os
 import re
 import shutil
 import stat
-import subprocess
 import tempfile
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 REVISION = re.compile(r"v[0-9]{12}")
@@ -20,11 +18,11 @@ KEY = re.compile(r"kernel\.[a-zA-Z0-9_.-]+\.[0-9a-f]{32}")
 BINARIES = {"kernel.cubin", "kernel.hgbin"}
 
 
-def namespace(root: Path, sdk: str, build: str, board: str) -> Path:
-    for part in (sdk, build, board):
+def namespace(root: Path, sdk: str, version: str, board: str) -> Path:
+    for part in (sdk, version, board):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}", part):
             raise ValueError("invalid DeepGEMM compatibility field")
-    path = root / "v1" / sdk / build / board
+    path = root / "v1" / sdk / version / board
     if not root.is_absolute() or path.resolve() != path:
         raise ValueError("expected a canonical snapshot root")
     return path
@@ -105,33 +103,23 @@ def restore(store: Path, private: Path) -> int:
     raise AssertionError("unreachable")
 
 
-def runtime_namespace(root: Path, hardware: str) -> Path:
-    """Match the trusted publisher's complete SDK and distribution builds."""
-    board = {"zhenwu_m890": "ZW-M890P", "zhenwu_810e": "OAM-810E"}[hardware]
-    compiler = subprocess.check_output(
-        ["hgcc", "--version"], text=True, stderr=subprocess.STDOUT, timeout=10
-    )
-    match = re.search(r"(?m)^Release version (\S+)", compiler)
-    if not match:
-        raise ValueError("unrecognized SAIL SDK build")
-    return namespace(root, match[1], version("deep-gemm"), board)
+def parser() -> argparse.ArgumentParser:
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--root", type=Path, required=True)
+    cli.add_argument("--sdk", required=True)
+    cli.add_argument("--version", required=True, help="Exact DeepGEMM build")
+    cli.add_argument("--board", required=True)
+    return cli
 
 
 if __name__ == "__main__":
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--root", type=Path, required=True)
-    cli.add_argument("--hardware", required=True)
+    cli = parser()
     cli.add_argument("private", type=Path)
     args = cli.parse_args()
     try:
-        count = restore(runtime_namespace(args.root, args.hardware), args.private)
-    except (
-        OSError,
-        ValueError,
-        RuntimeError,
-        KeyError,
-        PackageNotFoundError,
-        subprocess.SubprocessError,
-    ):
+        count = restore(
+            namespace(args.root, args.sdk, args.version, args.board), args.private
+        )
+    except (OSError, ValueError, RuntimeError):
         raise SystemExit("Shared DeepGEMM snapshot unavailable") from None
     print(f"DeepGEMM snapshot restored_keys={count}")

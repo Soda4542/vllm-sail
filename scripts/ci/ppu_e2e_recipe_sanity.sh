@@ -250,7 +250,7 @@ unset PYTHONPATH
 # Resolve the installed DeepGEMM build after the wheel overlay and before any
 # workload imports. A missing or unusable snapshot leaves an empty private cache.
 if [[ -n "${PPU_CI_DEEPGEMM_SNAPSHOT_ROOT:-}" ]]; then
-    python -IB "${CI_SCRIPT_DIR}/deepgemm_snapshot.py" \
+    python -IB "${CI_SCRIPT_DIR}/restore_deepgemm_snapshot.py" \
         --root "${PPU_CI_DEEPGEMM_SNAPSHOT_ROOT}" \
         --hardware "${PPU_CI_RECIPE_HARDWARE:-}" "${DG_JIT_CACHE_DIR}" ||
         echo 'DeepGEMM snapshot unavailable. Continuing with private JIT.'
