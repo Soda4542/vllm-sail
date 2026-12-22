@@ -573,7 +573,13 @@ fi
 
 prepare_recipe_environment() {
     dataset_root="${PPU_CI_DATASET_ROOT:-${dataset_root}}"
-    dg_cache_root="${PPU_CI_DG_CACHE_DIR:-${dg_cache_root}}"
+    if [[ -d /run/deepgemm-snapshots ]]; then
+        # The worker can write only to its own disposable JIT cache.
+        export PPU_CI_DEEPGEMM_SNAPSHOT_ROOT=/run/deepgemm-snapshots
+        dg_cache_root=$(mktemp -d /tmp/recipe-deepgemm.XXXXXXXX)
+    else
+        dg_cache_root="${PPU_CI_DG_CACHE_DIR:-${dg_cache_root}}"
+    fi
     if [[ -n "${PPU_CI_RECIPE_HARDWARE:-}" ]]; then
         python -I -B - "${PPU_CI_RECIPE_HARDWARE}" <<'PY'
 import sys
