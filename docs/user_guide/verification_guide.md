@@ -225,7 +225,12 @@ python3 -IB scripts/ci/publish_deepgemm_snapshot.py "${args[@]}" --publish "$TRU
 
 Publishing merges new keys with the active revision, hard-links unchanged
 files, rejects conflicting bytes for an existing key and atomically switches
-`current`. It retains the most recent three revisions and protects the active one.
+`current`. It keeps the active revision and the two newest other published revisions
+per namespace. Failed switches do not consume retention slots. Expired revisions
+move to `.expired` before deletion. The next publication retries deferred cleanup,
+including on a duplicate publish. There is no per-key TTL or automatic eviction
+of other SDK or board directories.
+
 Roll back with the same arguments and a retained revision. The switch applies to
 future restores in both frameworks. Running workers keep their private copies.
 

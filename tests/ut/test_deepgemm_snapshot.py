@@ -127,6 +127,62 @@ def test_conflict_or_untrusted_input_cannot_replace_current(tmp_path):
     assert dg.restore(store, tmp_path / "unchanged") == 1
 
 
+def test_failed_switches_preserve_last_three_commits(tmp_path, monkeypatch):
+    store = dg.namespace(tmp_path, "sdk", "lib", "board")
+    versions = store / "snapshots"
+    inputs = [warmup(tmp_path, i) for i in range(4)]
+
+    def fail_switch(*args):
+        raise OSError("switch failed")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(writer, "select", fail_switch)
+        with pytest.raises(OSError):
+            writer.publish(store, inputs[0])
+    assert writer.revisions(versions) == []
+    names = [writer.publish(store, source) for source in inputs[:3]]
+    with monkeypatch.context() as fault:
+        fault.setattr(writer, "select", fail_switch)
+        for _ in range(2):
+            with pytest.raises(OSError):
+                writer.publish(store, inputs[3])
+    assert writer.revisions(versions) == names
+    assert dg.current(store) == names[-1]
+    latest = writer.publish(store, inputs[3])
+    assert writer.revisions(versions) == [*names[1:], latest]
+    assert dg.restore(store, tmp_path / "restored") == 4
+
+
+def test_reconcile_interrupted_update_and_retry_gc(tmp_path, monkeypatch):
+    store = make_snapshot(tmp_path)
+    versions = store / "snapshots"
+    active = versions / dg.current(store) / ".pending"
+    active.touch()
+    orphan = versions / "v000000000002"
+    orphan.mkdir()
+    (orphan / ".pending").touch()
+    (versions / ".building").mkdir()
+    with writer.writer(store):
+        assert not active.exists() and not orphan.exists()
+        assert not (versions / ".building").exists()
+
+    def busy(path):
+        raise OSError("busy")
+
+    sources = [warmup(tmp_path, i) for i in range(3)]
+    writer.publish(store, sources[0])
+    writer.publish(store, sources[1])
+    with monkeypatch.context() as fault:
+        fault.setattr(writer.shutil, "rmtree", busy)
+        latest = writer.publish(store, sources[2])
+    assert dg.current(store) == latest
+    assert (versions / ".expired").exists()
+    assert len(writer.revisions(versions)) == 3
+    assert dg.restore(store, tmp_path / "private") == 4
+    assert writer.publish(store, sources[2]) == latest
+    assert not (versions / ".expired").exists()
+
+
 def test_offline_cli_merges_concurrent_publishers(tmp_path):
     cli = [
         sys.executable,
