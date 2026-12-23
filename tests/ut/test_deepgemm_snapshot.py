@@ -105,14 +105,50 @@ def test_extend_foreign_snapshot_and_roll_back(tmp_path):
     assert dg.current(store) == "v000000000005"
 
 
-def test_conflict_or_untrusted_input_cannot_replace_current(tmp_path):
+@pytest.mark.parametrize("same_source", [True, False])
+def test_existing_key_never_overwrites_or_blocks_new_keys(
+    tmp_path, capsys, same_source
+):
+    store = make_snapshot(tmp_path)
+    head = dg.current(store)
+    old, manifest = dg.manifest(store, head)
+    incoming = warmup(tmp_path, 1)
+    common = next((incoming / "cache").iterdir())
+    common = common.rename(common.with_name(KEY))
+    if same_source:
+        (common / "kernel.cu").write_bytes(b"src")
+    assert writer.publish(store, incoming) == head
+    warning = f"source mismatch for {KEY}"
+    assert (warning in capsys.readouterr().err) == (not same_source)
+    new_key = next((warmup(tmp_path, 2) / "cache").iterdir())
+    new_key.rename(common.with_name(new_key.name))
+    latest = writer.publish(store, incoming)
+    assert (warning in capsys.readouterr().err) == (not same_source)
+    assert writer.revisions(store / "snapshots") == [head, latest]
+    path, merged = dg.manifest(store, latest)
+    assert set(merged) == {KEY, new_key.name}
+    assert merged[KEY] == manifest[KEY]
+    for name in manifest[KEY]:
+        assert (path / KEY / name).samefile(old / KEY / name)
+    assert dg.restore(store, tmp_path / "private") == 2
+
+
+def test_corrupt_published_binary_blocks_incremental_publish(tmp_path):
+    store = make_snapshot(tmp_path)
+    head = dg.current(store)
+    (store / "current/cache" / KEY / "kernel.cubin").write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="verification failed"):
+        writer.publish(store, warmup(tmp_path, 1))
+    assert dg.current(store) == head
+    assert writer.revisions(store / "snapshots") == [head]
+
+
+def test_untrusted_input_cannot_replace_current(tmp_path):
     store = make_snapshot(tmp_path)
     before = dg.current(store)
     conflict = warmup(tmp_path, 1)
     kernel = next((conflict / "cache").iterdir())
     kernel = kernel.rename(kernel.with_name(KEY))
-    with pytest.raises(ValueError, match="conflicting kernel"):
-        writer.publish(store, conflict)
     (kernel / "kernel.cubin").unlink()
     (kernel / "kernel.cubin").symlink_to(kernel / "kernel.cu")
     with pytest.raises(ValueError):
@@ -198,13 +234,20 @@ def test_offline_cli_merges_concurrent_publishers(tmp_path):
         "ZW-M890P",
     ]
     first, second = warmup(tmp_path, 1), warmup(tmp_path, 2)
+    for source in (first, second):
+        common = source / "cache" / KEY
+        common.mkdir()
+        (common / "kernel.cu").write_text("shared source")
+        (common / "kernel.cubin").write_text(source.name)
     with subprocess.Popen([*cli, "--publish", first]) as proc:
         subprocess.run([*cli, "--publish", second], check=True)
         assert proc.wait(timeout=15) == 0
     store = dg.namespace(tmp_path, "sdk", "lib+1", "ZW-M890P")
-    assert dg.restore(store, tmp_path / "full") == 2
+    assert dg.restore(store, tmp_path / "full") == 3
+    original = store / "snapshots/v000000000001/cache" / KEY / "kernel.cubin"
+    assert original.samefile(store / "current/cache" / KEY / "kernel.cubin")
     subprocess.run([*cli, "--rollback", "v000000000001"], check=True)
-    assert dg.restore(store, tmp_path / "rolled-back") == 1
+    assert dg.restore(store, tmp_path / "rolled-back") == 2
 
 
 def test_recipe_restore_precedes_platform_import():

@@ -223,9 +223,14 @@ args=(--root /nas_aisw/operator_cache/deepgemm --sdk "$sdk"
 python3 -IB scripts/ci/publish_deepgemm_snapshot.py "${args[@]}" --publish "$TRUSTED_JIT_DIR"
 ```
 
-Publishing merges new keys with the active revision, hard-links unchanged
-files, rejects conflicting bytes for an existing key and atomically switches
-`current`. It keeps the active revision and the two newest other published revisions
+Under the shared lock, each writer reads the active revision and adds only
+missing native keys. Existing files and digests are retained even if another
+build produced different binary bytes. A `kernel.cu` digest mismatch warns
+and skips that incoming key while other new keys still publish. Repeating
+only existing keys creates no revision. All retained and new files must pass
+verification before the atomic switch of `current`.
+
+The store keeps the active revision and the two newest other published revisions
 per namespace. Failed switches do not consume retention slots. Expired revisions
 move to `.expired` before deletion. The next publication retries deferred cleanup,
 including on a duplicate publish. There is no per-key TTL or automatic eviction
